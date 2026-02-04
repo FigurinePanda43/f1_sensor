@@ -1,0 +1,1131 @@
+# =============================================================================
+# Formula 1 Complete Dashboard for Home Assistant
+# =============================================================================
+# This dashboard provides a comprehensive view of all F1 data from the integration.
+#
+# Installation:
+# 1. Copy this file to your Home Assistant config folder
+# 2. Go to Settings > Dashboards > Add Dashboard
+# 3. Choose "Take control" and paste this YAML
+#
+# Or add to configuration.yaml:
+# lovelace:
+#   mode: storage
+#   dashboards:
+#     lovelace-f1:
+#       mode: yaml
+#       title: Formula 1
+#       icon: mdi:car-sports
+#       show_in_sidebar: true
+#       filename: f1_complete_dashboard.yaml
+#
+# Note: Replace "f1" with your configured sensor_name if different
+# =============================================================================
+
+title: "Formula 1"
+views:
+  # ===========================================================================
+  # PAGE 1: VUE D'ENSEMBLE (OVERVIEW)
+  # ===========================================================================
+  - title: Vue d'ensemble
+    path: overview
+    icon: mdi:view-dashboard
+    type: sections
+    sections:
+      # Section: État actuel
+      - type: grid
+        cards:
+          - type: custom:mushroom-template-card
+            primary: "{{ state_attr('sensor.f1_next_race', 'race_name') }}"
+            secondary: >
+              {{ state_attr('sensor.f1_next_race', 'circuit_name') }} -
+              {{ state_attr('sensor.f1_next_race', 'circuit_country') }}
+            icon: mdi:flag-checkered
+            icon_color: red
+            tap_action:
+              action: navigate
+              navigation_path: /lovelace-f1/next-race
+
+          - type: entity
+            entity: binary_sensor.f1_race_week
+            name: Semaine de course
+            icon: mdi:calendar-week
+
+          - type: entity
+            entity: sensor.f1_current_session
+            name: Session en cours
+            icon: mdi:car-sports
+
+          - type: entity
+            entity: sensor.f1_session_status
+            name: Statut session
+            icon: mdi:traffic-light
+
+      # Section: Compte à rebours
+      - type: grid
+        cards:
+          - type: custom:mushroom-template-card
+            primary: Prochaine course
+            secondary: >
+              {% set race_time = states('sensor.f1_next_race') %}
+              {% if race_time != 'unknown' and race_time != 'unavailable' %}
+                {% set delta = as_timestamp(race_time) - now().timestamp() %}
+                {% set days = (delta / 86400) | int %}
+                {% set hours = ((delta % 86400) / 3600) | int %}
+                {% set minutes = ((delta % 3600) / 60) | int %}
+                {{ days }}j {{ hours }}h {{ minutes }}min
+              {% else %}
+                Non disponible
+              {% endif %}
+            icon: mdi:timer-outline
+            icon_color: amber
+            badge_icon: >
+              {% if is_state('binary_sensor.f1_race_week', 'on') %}
+                mdi:check-circle
+              {% endif %}
+            badge_color: green
+
+          - type: gauge
+            entity: sensor.f1_current_season
+            name: Courses cette saison
+            min: 0
+            max: 24
+            needle: true
+            severity:
+              green: 0
+              yellow: 12
+              red: 20
+
+      # Section: Classements rapides
+      - type: grid
+        cards:
+          - type: custom:mushroom-template-card
+            primary: Leader Pilotes
+            secondary: >
+              {% set standings = state_attr('sensor.f1_driver_standings', 'driver_standings') %}
+              {% if standings and standings | length > 0 %}
+                {{ standings[0].Driver.givenName }} {{ standings[0].Driver.familyName }}
+                ({{ standings[0].points }} pts)
+              {% else %}
+                Non disponible
+              {% endif %}
+            icon: mdi:account
+            icon_color: amber
+            tap_action:
+              action: navigate
+              navigation_path: /lovelace-f1/driver-standings
+
+          - type: custom:mushroom-template-card
+            primary: Leader Constructeurs
+            secondary: >
+              {% set standings = state_attr('sensor.f1_constructor_standings', 'constructor_standings') %}
+              {% if standings and standings | length > 0 %}
+                {{ standings[0].Constructor.name }} ({{ standings[0].points }} pts)
+              {% else %}
+                Non disponible
+              {% endif %}
+            icon: mdi:car-multiple
+            icon_color: blue
+            tap_action:
+              action: navigate
+              navigation_path: /lovelace-f1/constructor-standings
+
+      # Section: Live Status
+      - type: grid
+        cards:
+          - type: entity
+            entity: sensor.f1_track_status
+            name: État piste
+            icon: mdi:road
+
+          - type: entity
+            entity: binary_sensor.f1_safety_car
+            name: Safety Car
+            icon: mdi:car-emergency
+
+          - type: entity
+            entity: sensor.f1_race_lap_count
+            name: Tour actuel
+
+          - type: entity
+            entity: binary_sensor.f1_live_timing_online
+            name: Live Timing
+            icon: mdi:wifi
+
+      # Section: Météo rapide
+      - type: grid
+        cards:
+          - type: custom:mushroom-template-card
+            primary: "{{ states('sensor.f1_track_weather') }}°C"
+            secondary: >
+              Piste: {{ state_attr('sensor.f1_track_weather', 'track_temperature') }}°C |
+              Humidité: {{ state_attr('sensor.f1_track_weather', 'humidity') }}%
+            icon: mdi:weather-partly-cloudy
+            icon_color: >
+              {% set temp = states('sensor.f1_track_weather') | float(20) %}
+              {% if temp > 30 %}red
+              {% elif temp > 20 %}orange
+              {% else %}blue{% endif %}
+
+          - type: custom:mushroom-template-card
+            primary: >
+              {% set rain = state_attr('sensor.f1_track_weather', 'rainfall') | float(0) %}
+              {% if rain > 0 %}Pluie{% else %}Sec{% endif %}
+            secondary: >
+              Vent: {{ state_attr('sensor.f1_track_weather', 'wind_speed') }} m/s
+            icon: >
+              {% set rain = state_attr('sensor.f1_track_weather', 'rainfall') | float(0) %}
+              {% if rain > 0 %}mdi:weather-rainy{% else %}mdi:weather-sunny{% endif %}
+            icon_color: >
+              {% set rain = state_attr('sensor.f1_track_weather', 'rainfall') | float(0) %}
+              {% if rain > 0 %}blue{% else %}amber{% endif %}
+
+  # ===========================================================================
+  # PAGE 2: PROCHAINE COURSE (NEXT RACE)
+  # ===========================================================================
+  - title: Prochaine Course
+    path: next-race
+    icon: mdi:flag-checkered
+    type: sections
+    sections:
+      # Section: Informations de la course
+      - type: grid
+        cards:
+          - type: markdown
+            content: |
+              # {{ state_attr('sensor.f1_next_race', 'race_name') }}
+
+              **Circuit:** {{ state_attr('sensor.f1_next_race', 'circuit_name') }}
+
+              **Localisation:** {{ state_attr('sensor.f1_next_race', 'circuit_locality') }}, {{ state_attr('sensor.f1_next_race', 'circuit_country') }}
+
+              **Saison:** {{ state_attr('sensor.f1_next_race', 'season') }} | **Manche:** {{ state_attr('sensor.f1_next_race', 'round') }}
+
+              **Fuseau horaire local:** {{ state_attr('sensor.f1_next_race', 'circuit_timezone') }}
+
+          - type: map
+            default_zoom: 14
+            entities: []
+            # Note: Add a zone entity for the circuit location
+            # Or use custom:auto-entities to show circuit location
+
+      # Section: Programme complet
+      - type: grid
+        cards:
+          - type: markdown
+            content: |
+              ## Programme du Week-end
+
+              | Session | Heure locale | Heure UTC |
+              |---------|-------------|-----------|
+              {% if state_attr('sensor.f1_next_race', 'first_practice_start_local') %}
+              | **EL1** | {{ state_attr('sensor.f1_next_race', 'first_practice_start_local') | as_timestamp | timestamp_custom('%d/%m %H:%M') }} | {{ state_attr('sensor.f1_next_race', 'first_practice_start_utc') | as_timestamp | timestamp_custom('%H:%M') }} |
+              {% endif %}
+              {% if state_attr('sensor.f1_next_race', 'second_practice_start_local') %}
+              | **EL2** | {{ state_attr('sensor.f1_next_race', 'second_practice_start_local') | as_timestamp | timestamp_custom('%d/%m %H:%M') }} | {{ state_attr('sensor.f1_next_race', 'second_practice_start_utc') | as_timestamp | timestamp_custom('%H:%M') }} |
+              {% endif %}
+              {% if state_attr('sensor.f1_next_race', 'third_practice_start_local') %}
+              | **EL3** | {{ state_attr('sensor.f1_next_race', 'third_practice_start_local') | as_timestamp | timestamp_custom('%d/%m %H:%M') }} | {{ state_attr('sensor.f1_next_race', 'third_practice_start_utc') | as_timestamp | timestamp_custom('%H:%M') }} |
+              {% endif %}
+              {% if state_attr('sensor.f1_next_race', 'sprint_qualifying_start_local') %}
+              | **Sprint Quali** | {{ state_attr('sensor.f1_next_race', 'sprint_qualifying_start_local') | as_timestamp | timestamp_custom('%d/%m %H:%M') }} | {{ state_attr('sensor.f1_next_race', 'sprint_qualifying_start_utc') | as_timestamp | timestamp_custom('%H:%M') }} |
+              {% endif %}
+              {% if state_attr('sensor.f1_next_race', 'sprint_start_local') %}
+              | **Sprint** | {{ state_attr('sensor.f1_next_race', 'sprint_start_local') | as_timestamp | timestamp_custom('%d/%m %H:%M') }} | {{ state_attr('sensor.f1_next_race', 'sprint_start_utc') | as_timestamp | timestamp_custom('%H:%M') }} |
+              {% endif %}
+              {% if state_attr('sensor.f1_next_race', 'qualifying_start_local') %}
+              | **Qualifications** | {{ state_attr('sensor.f1_next_race', 'qualifying_start_local') | as_timestamp | timestamp_custom('%d/%m %H:%M') }} | {{ state_attr('sensor.f1_next_race', 'qualifying_start_utc') | as_timestamp | timestamp_custom('%H:%M') }} |
+              {% endif %}
+              | **Course** | {{ state_attr('sensor.f1_next_race', 'race_start_local') | as_timestamp | timestamp_custom('%d/%m %H:%M') }} | {{ state_attr('sensor.f1_next_race', 'race_start_utc') | as_timestamp | timestamp_custom('%H:%M') }} |
+
+      # Section: Compte à rebours sessions
+      - type: grid
+        cards:
+          - type: custom:mushroom-template-card
+            primary: Compte à rebours Course
+            secondary: >
+              {% set race_time = states('sensor.f1_next_race') %}
+              {% if race_time not in ['unknown', 'unavailable'] %}
+                {% set delta = as_timestamp(race_time) - now().timestamp() %}
+                {% if delta > 0 %}
+                  {% set days = (delta / 86400) | int %}
+                  {% set hours = ((delta % 86400) / 3600) | int %}
+                  {% set minutes = ((delta % 3600) / 60) | int %}
+                  {% set seconds = (delta % 60) | int %}
+                  {{ days }} jours, {{ hours }}h {{ minutes }}m {{ seconds }}s
+                {% else %}
+                  En cours ou terminée
+                {% endif %}
+              {% else %}
+                Non disponible
+              {% endif %}
+            icon: mdi:timer-sand
+            icon_color: red
+
+          - type: entity
+            entity: sensor.f1_next_race
+            name: Date/Heure Course
+            attribute: race_start
+
+      # Section: Coordonnées et liens
+      - type: grid
+        cards:
+          - type: custom:mushroom-template-card
+            primary: Position GPS
+            secondary: >
+              {{ state_attr('sensor.f1_next_race', 'circuit_lat') }},
+              {{ state_attr('sensor.f1_next_race', 'circuit_long') }}
+            icon: mdi:map-marker
+            icon_color: red
+
+          - type: custom:mushroom-template-card
+            primary: Plus d'infos
+            secondary: Voir sur Wikipedia
+            icon: mdi:wikipedia
+            icon_color: grey
+            tap_action:
+              action: url
+              url_path: "{{ state_attr('sensor.f1_next_race', 'circuit_url') }}"
+
+  # ===========================================================================
+  # PAGE 3: CLASSEMENT PILOTES (DRIVER STANDINGS)
+  # ===========================================================================
+  - title: Classement Pilotes
+    path: driver-standings
+    icon: mdi:account-group
+    type: sections
+    sections:
+      # Section: Top 3
+      - type: grid
+        cards:
+          - type: custom:mushroom-template-card
+            primary: >
+              {% set standings = state_attr('sensor.f1_driver_standings', 'driver_standings') %}
+              {% if standings and standings | length > 0 %}
+                🥇 {{ standings[0].Driver.givenName }} {{ standings[0].Driver.familyName }}
+              {% endif %}
+            secondary: >
+              {% set standings = state_attr('sensor.f1_driver_standings', 'driver_standings') %}
+              {% if standings and standings | length > 0 %}
+                {{ standings[0].Constructors[0].name }} | {{ standings[0].points }} pts | {{ standings[0].wins }} victoires
+              {% endif %}
+            icon: mdi:trophy
+            icon_color: amber
+
+          - type: custom:mushroom-template-card
+            primary: >
+              {% set standings = state_attr('sensor.f1_driver_standings', 'driver_standings') %}
+              {% if standings and standings | length > 1 %}
+                🥈 {{ standings[1].Driver.givenName }} {{ standings[1].Driver.familyName }}
+              {% endif %}
+            secondary: >
+              {% set standings = state_attr('sensor.f1_driver_standings', 'driver_standings') %}
+              {% if standings and standings | length > 1 %}
+                {{ standings[1].Constructors[0].name }} | {{ standings[1].points }} pts | {{ standings[1].wins }} victoires
+              {% endif %}
+            icon: mdi:medal
+            icon_color: grey
+
+          - type: custom:mushroom-template-card
+            primary: >
+              {% set standings = state_attr('sensor.f1_driver_standings', 'driver_standings') %}
+              {% if standings and standings | length > 2 %}
+                🥉 {{ standings[2].Driver.givenName }} {{ standings[2].Driver.familyName }}
+              {% endif %}
+            secondary: >
+              {% set standings = state_attr('sensor.f1_driver_standings', 'driver_standings') %}
+              {% if standings and standings | length > 2 %}
+                {{ standings[2].Constructors[0].name }} | {{ standings[2].points }} pts | {{ standings[2].wins }} victoires
+              {% endif %}
+            icon: mdi:medal-outline
+            icon_color: deep-orange
+
+      # Section: Classement complet
+      - type: grid
+        cards:
+          - type: markdown
+            content: |
+              ## Classement Championnat Pilotes {{ state_attr('sensor.f1_driver_standings', 'season') }}
+
+              **Après la manche {{ state_attr('sensor.f1_driver_standings', 'round') }}**
+
+              | Pos | Pilote | Équipe | Points | Victoires |
+              |-----|--------|--------|--------|-----------|
+              {% for driver in state_attr('sensor.f1_driver_standings', 'driver_standings') %}
+              | {{ driver.position }} | {{ driver.Driver.code }} - {{ driver.Driver.familyName }} | {{ driver.Constructors[0].name }} | {{ driver.points }} | {{ driver.wins }} |
+              {% endfor %}
+
+      # Section: Stats
+      - type: grid
+        cards:
+          - type: statistic
+            entity: sensor.f1_driver_standings
+            name: Nombre de pilotes
+            stat_type: state
+
+  # ===========================================================================
+  # PAGE 4: CLASSEMENT CONSTRUCTEURS (CONSTRUCTOR STANDINGS)
+  # ===========================================================================
+  - title: Classement Constructeurs
+    path: constructor-standings
+    icon: mdi:car-multiple
+    type: sections
+    sections:
+      # Section: Top 3 Constructeurs
+      - type: grid
+        cards:
+          - type: custom:mushroom-template-card
+            primary: >
+              {% set standings = state_attr('sensor.f1_constructor_standings', 'constructor_standings') %}
+              {% if standings and standings | length > 0 %}
+                🥇 {{ standings[0].Constructor.name }}
+              {% endif %}
+            secondary: >
+              {% set standings = state_attr('sensor.f1_constructor_standings', 'constructor_standings') %}
+              {% if standings and standings | length > 0 %}
+                {{ standings[0].points }} points | {{ standings[0].wins }} victoires
+              {% endif %}
+            icon: mdi:trophy
+            icon_color: amber
+
+          - type: custom:mushroom-template-card
+            primary: >
+              {% set standings = state_attr('sensor.f1_constructor_standings', 'constructor_standings') %}
+              {% if standings and standings | length > 1 %}
+                🥈 {{ standings[1].Constructor.name }}
+              {% endif %}
+            secondary: >
+              {% set standings = state_attr('sensor.f1_constructor_standings', 'constructor_standings') %}
+              {% if standings and standings | length > 1 %}
+                {{ standings[1].points }} points | {{ standings[1].wins }} victoires
+              {% endif %}
+            icon: mdi:medal
+            icon_color: grey
+
+          - type: custom:mushroom-template-card
+            primary: >
+              {% set standings = state_attr('sensor.f1_constructor_standings', 'constructor_standings') %}
+              {% if standings and standings | length > 2 %}
+                🥉 {{ standings[2].Constructor.name }}
+              {% endif %}
+            secondary: >
+              {% set standings = state_attr('sensor.f1_constructor_standings', 'constructor_standings') %}
+              {% if standings and standings | length > 2 %}
+                {{ standings[2].points }} points | {{ standings[2].wins }} victoires
+              {% endif %}
+            icon: mdi:medal-outline
+            icon_color: deep-orange
+
+      # Section: Classement complet Constructeurs
+      - type: grid
+        cards:
+          - type: markdown
+            content: |
+              ## Classement Championnat Constructeurs {{ state_attr('sensor.f1_constructor_standings', 'season') }}
+
+              **Après la manche {{ state_attr('sensor.f1_constructor_standings', 'round') }}**
+
+              | Pos | Équipe | Nationalité | Points | Victoires |
+              |-----|--------|-------------|--------|-----------|
+              {% for team in state_attr('sensor.f1_constructor_standings', 'constructor_standings') %}
+              | {{ team.position }} | {{ team.Constructor.name }} | {{ team.Constructor.nationality }} | {{ team.points }} | {{ team.wins }} |
+              {% endfor %}
+
+  # ===========================================================================
+  # PAGE 5: LIVE TIMING
+  # ===========================================================================
+  - title: Live Timing
+    path: live-timing
+    icon: mdi:timer
+    type: sections
+    sections:
+      # Section: État de la session
+      - type: grid
+        cards:
+          - type: custom:mushroom-template-card
+            primary: "{{ states('sensor.f1_current_session') }}"
+            secondary: >
+              {% set status = states('sensor.f1_session_status') %}
+              {% if status == 'live' %}🟢 En direct
+              {% elif status == 'pre' %}🟡 Pré-session
+              {% elif status == 'finished' %}🏁 Terminée
+              {% elif status == 'finalised' %}✅ Finalisée
+              {% else %}⚪ {{ status }}{% endif %}
+            icon: mdi:car-sports
+            icon_color: >
+              {% set status = states('sensor.f1_session_status') %}
+              {% if status == 'live' %}green
+              {% elif status == 'pre' %}amber
+              {% else %}grey{% endif %}
+
+          - type: entity
+            entity: sensor.f1_session_status
+            name: Statut
+            icon: mdi:traffic-light
+
+          - type: entity
+            entity: sensor.f1_race_lap_count
+            name: Tour
+
+          - type: custom:mushroom-template-card
+            primary: >
+              {{ states('sensor.f1_race_lap_count') }} / {{ state_attr('sensor.f1_race_lap_count', 'total_laps') }}
+            secondary: Tours complétés
+            icon: mdi:counter
+            icon_color: blue
+
+      # Section: Track Status
+      - type: grid
+        cards:
+          - type: custom:mushroom-template-card
+            primary: État de la piste
+            secondary: "{{ states('sensor.f1_track_status') }}"
+            icon: >
+              {% set status = states('sensor.f1_track_status') %}
+              {% if status == 'CLEAR' %}mdi:check-circle
+              {% elif status == 'YELLOW' %}mdi:flag
+              {% elif status == 'RED' %}mdi:flag
+              {% elif status == 'SC' %}mdi:car-emergency
+              {% elif status == 'VSC' %}mdi:car-emergency
+              {% else %}mdi:help-circle{% endif %}
+            icon_color: >
+              {% set status = states('sensor.f1_track_status') %}
+              {% if status == 'CLEAR' %}green
+              {% elif status == 'YELLOW' %}amber
+              {% elif status == 'RED' %}red
+              {% elif status in ['SC', 'VSC'] %}amber
+              {% else %}grey{% endif %}
+
+          - type: entity
+            entity: binary_sensor.f1_safety_car
+            name: Safety Car
+            icon: mdi:car-emergency
+
+      # Section: Top 3 en direct
+      - type: grid
+        cards:
+          - type: custom:mushroom-template-card
+            primary: "🥇 P1"
+            secondary: "{{ states('sensor.f1_top_three_p1') }}"
+            icon: mdi:numeric-1-circle
+            icon_color: amber
+
+          - type: custom:mushroom-template-card
+            primary: "🥈 P2"
+            secondary: "{{ states('sensor.f1_top_three_p2') }}"
+            icon: mdi:numeric-2-circle
+            icon_color: grey
+
+          - type: custom:mushroom-template-card
+            primary: "🥉 P3"
+            secondary: "{{ states('sensor.f1_top_three_p3') }}"
+            icon: mdi:numeric-3-circle
+            icon_color: deep-orange
+
+      # Section: Liste des pilotes
+      - type: grid
+        cards:
+          - type: markdown
+            content: |
+              ## Pilotes en piste
+
+              | # | Pilote | Équipe |
+              |---|--------|--------|
+              {% for driver in state_attr('sensor.f1_driver_list', 'drivers') or [] %}
+              | {{ driver.racing_number }} | {{ driver.tla }} - {{ driver.name }} | {{ driver.team }} |
+              {% endfor %}
+
+      # Section: Pneumatiques actuels
+      - type: grid
+        cards:
+          - type: markdown
+            content: |
+              ## Pneumatiques Actuels
+
+              | # | Pilote | Gomme | Neuf | Tours |
+              |---|--------|-------|------|-------|
+              {% for driver in state_attr('sensor.f1_current_tyres', 'drivers') or [] %}
+              | {{ driver.racing_number }} | - | {{ driver.compound }} | {{ '✓' if driver.new else '✗' }} | {{ driver.stint_laps }} |
+              {% endfor %}
+
+      # Section: Arrêts aux stands
+      - type: grid
+        cards:
+          - type: entity
+            entity: sensor.f1_pitstops
+            name: Total arrêts aux stands
+
+          - type: markdown
+            content: |
+              ## Arrêts par voiture
+
+              {% for car, count in (state_attr('sensor.f1_pitstops', 'cars') or {}).items() %}
+              - **#{{ car }}**: {{ count }} arrêt(s)
+              {% endfor %}
+
+      # Section: Race Control
+      - type: grid
+        cards:
+          - type: markdown
+            content: |
+              ## Messages Race Control
+
+              **Dernier message:** {{ states('sensor.f1_race_control') }}
+
+              {% if state_attr('sensor.f1_race_control', 'flag') %}
+              **Drapeau:** {{ state_attr('sensor.f1_race_control', 'flag') }}
+              {% endif %}
+
+              {% if state_attr('sensor.f1_race_control', 'car_number') %}
+              **Voiture concernée:** #{{ state_attr('sensor.f1_race_control', 'car_number') }}
+              {% endif %}
+
+              ---
+
+              ### Historique récent
+              {% for msg in state_attr('sensor.f1_race_control', 'history') or [] %}
+              - {{ msg.message }}
+              {% endfor %}
+
+      # Section: Team Radio
+      - type: grid
+        cards:
+          - type: markdown
+            content: |
+              ## Dernière Radio Équipe
+
+              **Voiture:** #{{ state_attr('sensor.f1_team_radio', 'racing_number') }}
+
+              **Heure:** {{ states('sensor.f1_team_radio') }}
+
+              {% if state_attr('sensor.f1_team_radio', 'path') %}
+              [Écouter le clip]({{ state_attr('sensor.f1_team_radio', 'path') }})
+              {% endif %}
+
+              ---
+
+              ### Historique récent
+              {% for radio in state_attr('sensor.f1_team_radio', 'history') or [] %}
+              - #{{ radio.racing_number }} - {{ radio.utc }}
+              {% endfor %}
+
+      # Section: Prédictions Championnat
+      - type: grid
+        cards:
+          - type: custom:mushroom-template-card
+            primary: Prédiction Champion Pilotes
+            secondary: "{{ states('sensor.f1_championship_prediction_drivers') }}"
+            icon: mdi:crystal-ball
+            icon_color: purple
+
+          - type: custom:mushroom-template-card
+            primary: Prédiction Champion Constructeurs
+            secondary: "{{ states('sensor.f1_championship_prediction_teams') }}"
+            icon: mdi:crystal-ball
+            icon_color: purple
+
+  # ===========================================================================
+  # PAGE 6: MÉTÉO
+  # ===========================================================================
+  - title: Météo
+    path: weather
+    icon: mdi:weather-partly-cloudy
+    type: sections
+    sections:
+      # Section: Météo Live (Track)
+      - type: grid
+        cards:
+          - type: custom:mushroom-template-card
+            primary: Météo en piste
+            secondary: Données Live Timing
+            icon: mdi:broadcast
+            icon_color: green
+
+          - type: custom:mushroom-template-card
+            primary: "{{ states('sensor.f1_track_weather') }}°C"
+            secondary: Température de l'air
+            icon: mdi:thermometer
+            icon_color: >
+              {% set temp = states('sensor.f1_track_weather') | float(20) %}
+              {% if temp > 35 %}red
+              {% elif temp > 25 %}orange
+              {% elif temp > 15 %}green
+              {% else %}blue{% endif %}
+
+          - type: custom:mushroom-template-card
+            primary: "{{ state_attr('sensor.f1_track_weather', 'track_temperature') }}°C"
+            secondary: Température de piste
+            icon: mdi:road
+            icon_color: >
+              {% set temp = state_attr('sensor.f1_track_weather', 'track_temperature') | float(30) %}
+              {% if temp > 50 %}red
+              {% elif temp > 40 %}orange
+              {% elif temp > 30 %}amber
+              {% else %}green{% endif %}
+
+          - type: custom:mushroom-template-card
+            primary: "{{ state_attr('sensor.f1_track_weather', 'humidity') }}%"
+            secondary: Humidité
+            icon: mdi:water-percent
+            icon_color: blue
+
+      # Section: Vent et pluie
+      - type: grid
+        cards:
+          - type: custom:mushroom-template-card
+            primary: "{{ state_attr('sensor.f1_track_weather', 'wind_speed') }} m/s"
+            secondary: >
+              Direction: {{ state_attr('sensor.f1_track_weather', 'wind_from_direction_degrees') }}°
+            icon: mdi:weather-windy
+            icon_color: cyan
+
+          - type: custom:mushroom-template-card
+            primary: "{{ state_attr('sensor.f1_track_weather', 'pressure') }} hPa"
+            secondary: Pression atmosphérique
+            icon: mdi:gauge
+            icon_color: grey
+
+          - type: custom:mushroom-template-card
+            primary: >
+              {% set rain = state_attr('sensor.f1_track_weather', 'rainfall') | float(0) %}
+              {% if rain > 0 %}{{ rain }} mm{% else %}Pas de pluie{% endif %}
+            secondary: Précipitations
+            icon: >
+              {% set rain = state_attr('sensor.f1_track_weather', 'rainfall') | float(0) %}
+              {% if rain > 5 %}mdi:weather-pouring
+              {% elif rain > 0 %}mdi:weather-rainy
+              {% else %}mdi:weather-sunny{% endif %}
+            icon_color: >
+              {% set rain = state_attr('sensor.f1_track_weather', 'rainfall') | float(0) %}
+              {% if rain > 0 %}blue{% else %}amber{% endif %}
+
+      # Section: Météo prévue (sensor weather - Open-Meteo)
+      - type: grid
+        cards:
+          - type: custom:mushroom-template-card
+            primary: Prévisions Météo
+            secondary: Données Open-Meteo
+            icon: mdi:cloud
+            icon_color: blue
+
+          - type: custom:mushroom-template-card
+            primary: "{{ states('sensor.f1_weather') }}°C"
+            secondary: Température prévue
+            icon: mdi:thermometer-lines
+            icon_color: orange
+
+          - type: custom:mushroom-template-card
+            primary: "{{ state_attr('sensor.f1_weather', 'humidity') }}%"
+            secondary: Humidité prévue
+            icon: mdi:water-percent
+            icon_color: blue
+
+      # Section: Détails météo
+      - type: grid
+        cards:
+          - type: markdown
+            content: |
+              ## Conditions Météorologiques Détaillées
+
+              ### Live Timing (En piste)
+              | Mesure | Valeur | Unité |
+              |--------|--------|-------|
+              | Air | {{ states('sensor.f1_track_weather') }} | °C |
+              | Piste | {{ state_attr('sensor.f1_track_weather', 'track_temperature') }} | °C |
+              | Humidité | {{ state_attr('sensor.f1_track_weather', 'humidity') }} | % |
+              | Pression | {{ state_attr('sensor.f1_track_weather', 'pressure') }} | hPa |
+              | Vent | {{ state_attr('sensor.f1_track_weather', 'wind_speed') }} | m/s |
+              | Direction vent | {{ state_attr('sensor.f1_track_weather', 'wind_from_direction_degrees') }} | ° |
+              | Pluie | {{ state_attr('sensor.f1_track_weather', 'rainfall') }} | mm |
+
+              ---
+
+              ### Prévisions (Open-Meteo)
+              | Mesure | Valeur | Unité |
+              |--------|--------|-------|
+              | Air | {{ states('sensor.f1_weather') }} | °C |
+              | Piste | {{ state_attr('sensor.f1_weather', 'track_temperature') }} | °C |
+              | Humidité | {{ state_attr('sensor.f1_weather', 'humidity') }} | % |
+              | Pression | {{ state_attr('sensor.f1_weather', 'pressure') }} | hPa |
+              | Vent | {{ state_attr('sensor.f1_weather', 'wind_speed') }} | m/s |
+              | Pluie | {{ state_attr('sensor.f1_weather', 'rainfall') }} | mm |
+
+              *Dernière mise à jour: {{ state_attr('sensor.f1_track_weather', 'received_at') }}*
+
+  # ===========================================================================
+  # PAGE 7: RÉSULTATS
+  # ===========================================================================
+  - title: Résultats
+    path: results
+    icon: mdi:trophy-outline
+    type: sections
+    sections:
+      # Section: Dernière course - Podium
+      - type: grid
+        cards:
+          - type: markdown
+            content: |
+              # Dernière Course: {{ state_attr('sensor.f1_last_race_results', 'race_name') }}
+
+              **Circuit:** {{ state_attr('sensor.f1_last_race_results', 'circuit_name') }}
+
+              **Manche:** {{ state_attr('sensor.f1_last_race_results', 'round') }}
+
+      # Section: Podium
+      - type: grid
+        cards:
+          - type: custom:mushroom-template-card
+            primary: "🥇 Vainqueur"
+            secondary: >
+              {% set results = state_attr('sensor.f1_last_race_results', 'results') %}
+              {% if results and results | length > 0 %}
+                {{ results[0].Driver.givenName }} {{ results[0].Driver.familyName }}
+                ({{ results[0].Constructor.name }})
+              {% endif %}
+            icon: mdi:trophy
+            icon_color: amber
+
+          - type: custom:mushroom-template-card
+            primary: "🥈 Deuxième"
+            secondary: >
+              {% set results = state_attr('sensor.f1_last_race_results', 'results') %}
+              {% if results and results | length > 1 %}
+                {{ results[1].Driver.givenName }} {{ results[1].Driver.familyName }}
+                ({{ results[1].Constructor.name }})
+              {% endif %}
+            icon: mdi:medal
+            icon_color: grey
+
+          - type: custom:mushroom-template-card
+            primary: "🥉 Troisième"
+            secondary: >
+              {% set results = state_attr('sensor.f1_last_race_results', 'results') %}
+              {% if results and results | length > 2 %}
+                {{ results[2].Driver.givenName }} {{ results[2].Driver.familyName }}
+                ({{ results[2].Constructor.name }})
+              {% endif %}
+            icon: mdi:medal-outline
+            icon_color: deep-orange
+
+      # Section: Résultats complets dernière course
+      - type: grid
+        cards:
+          - type: markdown
+            content: |
+              ## Résultats Complets
+
+              | Pos | # | Pilote | Équipe | Pts | Statut |
+              |-----|---|--------|--------|-----|--------|
+              {% for result in state_attr('sensor.f1_last_race_results', 'results') or [] %}
+              | {{ result.position }} | {{ result.number }} | {{ result.Driver.code }} {{ result.Driver.familyName }} | {{ result.Constructor.name }} | {{ result.points }} | {{ result.status }} |
+              {% endfor %}
+
+      # Section: Résultats de la saison
+      - type: grid
+        cards:
+          - type: markdown
+            content: |
+              ## Résultats de la Saison
+
+              **Nombre de courses:** {{ states('sensor.f1_season_results') }}
+
+              {% for race in state_attr('sensor.f1_season_results', 'races') or [] %}
+              ### Manche {{ race.round }}: {{ race.race_name }}
+
+              {% if race.Results and race.Results | length > 0 %}
+              1. {{ race.Results[0].Driver.familyName }} ({{ race.Results[0].Constructor.name }})
+              {% if race.Results | length > 1 %}
+              2. {{ race.Results[1].Driver.familyName }} ({{ race.Results[1].Constructor.name }})
+              {% endif %}
+              {% if race.Results | length > 2 %}
+              3. {{ race.Results[2].Driver.familyName }} ({{ race.Results[2].Constructor.name }})
+              {% endif %}
+              {% endif %}
+
+              ---
+
+              {% endfor %}
+
+      # Section: Résultats Sprint
+      - type: grid
+        cards:
+          - type: markdown
+            content: |
+              ## Résultats Sprint
+
+              **Nombre de sprints:** {{ states('sensor.f1_sprint_results') }}
+
+              {% for race in state_attr('sensor.f1_sprint_results', 'races') or [] %}
+              ### {{ race.race_name }}
+
+              {% if race.SprintResults and race.SprintResults | length > 0 %}
+              1. {{ race.SprintResults[0].Driver.familyName }} ({{ race.SprintResults[0].points }} pts)
+              {% if race.SprintResults | length > 1 %}
+              2. {{ race.SprintResults[1].Driver.familyName }} ({{ race.SprintResults[1].points }} pts)
+              {% endif %}
+              {% if race.SprintResults | length > 2 %}
+              3. {{ race.SprintResults[2].Driver.familyName }} ({{ race.SprintResults[2].points }} pts)
+              {% endif %}
+              {% endif %}
+
+              ---
+
+              {% endfor %}
+
+  # ===========================================================================
+  # PAGE 8: PROGRESSION DES POINTS
+  # ===========================================================================
+  - title: Progression Points
+    path: points-progression
+    icon: mdi:chart-line
+    type: sections
+    sections:
+      # Section: Info
+      - type: grid
+        cards:
+          - type: markdown
+            content: |
+              # Progression des Points - Saison {{ state_attr('sensor.f1_driver_points_progression', 'season') }}
+
+              **Manches incluses:** {{ states('sensor.f1_driver_points_progression') }}
+
+      # Section: Graphique Pilotes (nécessite apex-charts-card)
+      - type: grid
+        cards:
+          - type: custom:apexcharts-card
+            header:
+              show: true
+              title: Progression Points Pilotes
+              show_states: false
+            graph_span: 1y
+            update_interval: 1h
+            yaxis:
+              - min: 0
+            series:
+              - entity: sensor.f1_driver_points_progression
+                name: Données
+                data_generator: |
+                  const series = hass.states['sensor.f1_driver_points_progression'].attributes.series;
+                  if (!series) return [];
+
+                  // Retourne les 5 premiers pilotes
+                  return series.slice(0, 5).map(driver => ({
+                    name: driver.name,
+                    data: driver.data.map((pts, idx) => [idx + 1, pts])
+                  }));
+
+      # Section: Tableau Pilotes
+      - type: grid
+        cards:
+          - type: markdown
+            content: |
+              ## Points par Manche - Pilotes
+
+              {% set rounds = state_attr('sensor.f1_driver_points_progression', 'rounds') or [] %}
+              {% set drivers = state_attr('sensor.f1_driver_points_progression', 'drivers') or {} %}
+
+              | Pilote | {% for r in rounds %}M{{ r.round }} | {% endfor %}Total |
+              |--------|{% for r in rounds %}---|{% endfor %}---|
+              {% for code, points_list in drivers.items() %}
+              | {{ code }} | {% for pts in points_list %}{{ pts }} | {% endfor %}{{ points_list | sum }} |
+              {% endfor %}
+
+      # Section: Graphique Constructeurs
+      - type: grid
+        cards:
+          - type: custom:apexcharts-card
+            header:
+              show: true
+              title: Progression Points Constructeurs
+              show_states: false
+            graph_span: 1y
+            update_interval: 1h
+            yaxis:
+              - min: 0
+            series:
+              - entity: sensor.f1_constructor_points_progression
+                name: Données
+                data_generator: |
+                  const series = hass.states['sensor.f1_constructor_points_progression'].attributes.series;
+                  if (!series) return [];
+
+                  return series.map(team => ({
+                    name: team.name,
+                    data: team.data.map((pts, idx) => [idx + 1, pts])
+                  }));
+
+      # Section: Tableau Constructeurs
+      - type: grid
+        cards:
+          - type: markdown
+            content: |
+              ## Points par Manche - Constructeurs
+
+              {% set rounds = state_attr('sensor.f1_constructor_points_progression', 'rounds') or [] %}
+              {% set constructors = state_attr('sensor.f1_constructor_points_progression', 'constructors') or {} %}
+
+              | Équipe | {% for r in rounds %}M{{ r.round }} | {% endfor %}Total |
+              |--------|{% for r in rounds %}---|{% endfor %}---|
+              {% for name, points_list in constructors.items() %}
+              | {{ name }} | {% for pts in points_list %}{{ pts }} | {% endfor %}{{ points_list | sum }} |
+              {% endfor %}
+
+  # ===========================================================================
+  # PAGE 9: DOCUMENTS FIA
+  # ===========================================================================
+  - title: Documents FIA
+    path: fia-documents
+    icon: mdi:file-document-multiple
+    type: sections
+    sections:
+      # Section: Dernier document
+      - type: grid
+        cards:
+          - type: custom:mushroom-template-card
+            primary: Dernier Document FIA
+            secondary: "{{ state_attr('sensor.f1_fia_documents', 'name') }}"
+            icon: mdi:file-document
+            icon_color: blue
+            tap_action:
+              action: url
+              url_path: "{{ state_attr('sensor.f1_fia_documents', 'url') }}"
+
+          - type: entity
+            entity: sensor.f1_fia_documents
+            name: Numéro document
+            icon: mdi:counter
+
+          - type: custom:mushroom-template-card
+            primary: Publié le
+            secondary: "{{ state_attr('sensor.f1_fia_documents', 'published') }}"
+            icon: mdi:calendar-clock
+            icon_color: grey
+
+      # Section: Liste des documents
+      - type: grid
+        cards:
+          - type: markdown
+            content: |
+              ## Documents Officiels FIA
+
+              | # | Document | Publié |
+              |---|----------|--------|
+              {% for doc in state_attr('sensor.f1_fia_documents', 'documents') or [] %}
+              | {{ loop.index }} | [{{ doc.name }}]({{ doc.url }}) | {{ doc.published }} |
+              {% endfor %}
+
+  # ===========================================================================
+  # PAGE 10: DIAGNOSTICS
+  # ===========================================================================
+  - title: Diagnostics
+    path: diagnostics
+    icon: mdi:bug
+    type: sections
+    sections:
+      # Section: État Live Timing
+      - type: grid
+        cards:
+          - type: entity
+            entity: binary_sensor.f1_live_timing_online
+            name: Live Timing Connecté
+            icon: mdi:wifi
+
+          - type: entity
+            entity: sensor.f1_live_timing_diagnostics
+            name: Mode Live Timing
+            icon: mdi:cog
+
+          - type: custom:mushroom-template-card
+            primary: Mode actuel
+            secondary: "{{ states('sensor.f1_live_timing_diagnostics') }}"
+            icon: >
+              {% set mode = states('sensor.f1_live_timing_diagnostics') %}
+              {% if mode == 'live' %}mdi:broadcast
+              {% elif mode == 'replay' %}mdi:replay
+              {% else %}mdi:sleep{% endif %}
+            icon_color: >
+              {% set mode = states('sensor.f1_live_timing_diagnostics') %}
+              {% if mode == 'live' %}green
+              {% elif mode == 'replay' %}amber
+              {% else %}grey{% endif %}
+
+      # Section: Détails diagnostics
+      - type: grid
+        cards:
+          - type: markdown
+            content: |
+              ## Diagnostics Live Timing
+
+              | Métrique | Valeur |
+              |----------|--------|
+              | Mode | {{ states('sensor.f1_live_timing_diagnostics') }} |
+              | Raison | {{ state_attr('sensor.f1_live_timing_diagnostics', 'reason') }} |
+              | Fenêtre | {{ state_attr('sensor.f1_live_timing_diagnostics', 'window') }} |
+              | Âge heartbeat | {{ state_attr('sensor.f1_live_timing_diagnostics', 'heartbeat_age_s') }}s |
+              | Âge activité | {{ state_attr('sensor.f1_live_timing_diagnostics', 'activity_age_s') }}s |
+
+              ---
+
+              ## Connectivité
+
+              | Métrique | Valeur |
+              |----------|--------|
+              | En ligne | {{ states('binary_sensor.f1_live_timing_online') }} |
+              | Seuil offline | {{ state_attr('binary_sensor.f1_live_timing_online', 'online_threshold_s') }}s |
+              | Âge effectif | {{ state_attr('binary_sensor.f1_live_timing_online', 'effective_age_s') }}s |
+
+      # Section: Configuration délai
+      - type: grid
+        cards:
+          - type: entity
+            entity: number.f1_live_delay
+            name: Délai Live (secondes)
+
+          - type: entity
+            entity: switch.f1_delay_calibration
+            name: Calibration du délai
+
+          - type: button
+            entity: button.f1_match_live_delay
+            name: Synchroniser délai
+            tap_action:
+              action: toggle
+
+          - type: button
+            entity: button.f1_jolpica_user_agent_test
+            name: Test API Jolpica
+            tap_action:
+              action: toggle
+
+      # Section: Informations session
+      - type: grid
+        cards:
+          - type: markdown
+            content: |
+              ## Informations Session Actuelle
+
+              | Attribut | Valeur |
+              |----------|--------|
+              | Type | {{ state_attr('sensor.f1_current_session', 'Type') }} |
+              | Nom | {{ state_attr('sensor.f1_current_session', 'Name') }} |
+              | Numéro | {{ state_attr('sensor.f1_current_session', 'Number') }} |
+              | Partie | {{ state_attr('sensor.f1_current_session', 'session_part') }} |
+              | Label résolu | {{ state_attr('sensor.f1_current_session', 'resolved_label') }} |
+              | Active | {{ state_attr('sensor.f1_current_session', 'active') }} |
+              | Début | {{ state_attr('sensor.f1_current_session', 'start') }} |
+              | Fin | {{ state_attr('sensor.f1_current_session', 'end') }} |
+
+      # Section: Données fraîcheur
+      - type: grid
+        cards:
+          - type: markdown
+            content: |
+              ## Fraîcheur des Données
+
+              | Capteur | Dernière mise à jour |
+              |---------|---------------------|
+              | Météo piste | {{ state_attr('sensor.f1_track_weather', 'received_at') }} |
+              | Tours | {{ state_attr('sensor.f1_race_lap_count', 'received_at') }} |
+              | Race Control | {{ state_attr('sensor.f1_race_control', 'received_at') }} |
+              | Team Radio | {{ state_attr('sensor.f1_team_radio', 'received_at') }} |
+              | Pit Stops | {{ state_attr('sensor.f1_pitstops', 'last_update') }} |
